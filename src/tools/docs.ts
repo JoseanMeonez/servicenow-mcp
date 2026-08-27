@@ -8,22 +8,33 @@ import { BEST_PRACTICES } from '../docs/bestPractices/index.js';
 import type { BestPracticeArea } from '../docs/bestPractices/types.js';
 import { analyzePrecheck } from '../docs/precheck.js';
 
+import { searchCommunityKnowledge } from '../docs/communitySearch.js';
+
 const BEST_PRACTICE_AREAS: [BestPracticeArea, ...BestPracticeArea[]] = [
   'update-sets',
   'record-ops',
   'contracts',
   'coding-standards',
+  'community',
 ];
 
-function docsUnavailableResult(reason: string) {
+function docsUnavailableResult(reason: string, query?: string) {
+  const communityData = query ? searchCommunityKnowledge(query) : undefined;
   return {
     content: [
       {
         type: 'text' as const,
-        text: `Could not reach ServiceNow docs (${reason}). Try servicenow_best_practices for curated offline guidance instead.`,
+        text:
+          `Could not reach ServiceNow docs (${reason}). Showing offline community knowledge and direct forum search links instead.\n` +
+          (communityData
+            ? JSON.stringify(communityData, null, 2)
+            : 'Try servicenow_best_practices.'),
       },
     ],
-    structuredContent: { error: { status: 0, message: reason } },
+    structuredContent: {
+      error: { status: 0, message: reason },
+      communityFallback: communityData,
+    },
     isError: true as const,
   };
 }
@@ -37,34 +48,94 @@ export function registerDocsTools(server: McpServer, _client: SnClient, cfg: Con
   server.registerTool(
     'servicenow_docs_search',
     {
-      title: 'Search ServiceNow docs',
+      title: 'Search ServiceNow docs & community',
       description:
-        'Search the llms.txt topic index of the official ServiceNow/ServiceNowDocs ' +
-        `repository (release branch: ${cfg.docsRelease}). Returns matching topics with ` +
-        'title, path, and section. See https://github.com/ServiceNow/ServiceNowDocs/branches ' +
-        'for available release branches.',
+        'Search official ServiceNow documentation (llms.txt index, release branch: ' +
+        `${cfg.docsRelease}) and ServiceNow Community knowledge. Supports acronym expansion ` +
+        '(e.g. "BR" for Business Rules, "SI" for Script Includes, "US" for Update Sets) ' +
+        'and provides direct search links to ServiceNow Community and Developer Portal.',
       inputSchema: {
-        query: z.string().min(1).describe('Search query, e.g. "update set"'),
+        query: z
+          .string()
+          .min(1)
+          .describe('Search query, e.g. "update set", "GlideAjax", "BR recursion"'),
+        source: z
+          .enum(['all', 'docs', 'community'])
+          .optional()
+          .describe('Search source: "docs", "community", or "all" (default: "all")'),
         limit: z.number().int().min(1).max(50).optional(),
       },
       annotations: { readOnlyHint: true },
     },
     async (args) => {
-      try {
-        const text = await fetchLlmsIndex(cfg.docsRelease);
-        const index = parseLlmsIndex(text);
-        const results = searchLlmsIndex(index, args.query, args.limit ?? 10);
+      const source = args.source ?? 'all';
+      const limit = args.limit ?? 10;
+
+      if (source === 'community') {
+        const community = searchCommunityKnowledge(args.query, limit);
         return {
           content: [
             {
               type: 'text',
-              text: `${results.length} result(s) for "${args.query}"\n${JSON.stringify(results, null, 2)}`,
+              text:
+                `ServiceNow Community results for "${args.query}":\n` +
+                `${JSON.stringify(community, null, 2)}`,
             },
           ],
-          structuredContent: { results },
+          structuredContent: {
+            results: community.articles,
+            communityResults: community.articles,
+            searchLinks: community.searchLinks,
+          },
+        };
+      }
+
+      try {
+        const text = await fetchLlmsIndex(cfg.docsRelease);
+        const index = parseLlmsIndex(text);
+        const docsResults = searchLlmsIndex(index, args.query, limit);
+
+        if (source === 'docs') {
+          return {
+            content: [
+              {
+                type: 'text',
+                text: `${docsResults.length} result(s) for "${args.query}"\n${JSON.stringify(docsResults, null, 2)}`,
+              },
+            ],
+            structuredContent: { results: docsResults, docsResults },
+          };
+        }
+
+        // source === 'all': combine official docs + community knowledge + search links
+        const community = searchCommunityKnowledge(args.query, Math.min(limit, 5));
+        return {
+          content: [
+            {
+              type: 'text',
+              text:
+                `Docs & Community results for "${args.query}" (${docsResults.length} doc match(es), ` +
+                `${community.articles.length} community match(es)):\n` +
+                JSON.stringify(
+                  {
+                    docs: docsResults,
+                    community: community.articles,
+                    searchLinks: community.searchLinks,
+                  },
+                  null,
+                  2,
+                ),
+            },
+          ],
+          structuredContent: {
+            results: docsResults,
+            docsResults,
+            communityResults: community.articles,
+            searchLinks: community.searchLinks,
+          },
         };
       } catch (err) {
-        return docsUnavailableResult(err instanceof Error ? err.message : String(err));
+        return docsUnavailableResult(err instanceof Error ? err.message : String(err), args.query);
       }
     },
   );
@@ -115,7 +186,7 @@ export function registerDocsTools(server: McpServer, _client: SnClient, cfg: Con
       title: 'ServiceNow best practices',
       description:
         'Curated, in-repo guidance for update-set discipline, record operations, ' +
-        'contracts/breaking changes, and ServiceNow coding standards. Does not use the network.',
+        'contracts/breaking changes, ServiceNow coding standards, and community architecture patterns. Does not use the network.',
       inputSchema: {
         area: z.enum(BEST_PRACTICE_AREAS).optional().describe('Filter to a single area'),
       },
@@ -142,9 +213,10 @@ export function registerDocsTools(server: McpServer, _client: SnClient, cfg: Con
     {
       title: 'Precheck a ServiceNow write',
       description:
-        'Analyze the risk of an intended write operation (table + operation type) and ' +
-        'return curated best practices plus, for medium/high-risk operations, a signed ' +
-        'precheck token (~10 minute validity) that write tools can accept as `precheckToken`. ' +
+        'Analyze the risk and update-set capture behavior of an intended write operation ' +
+        '(table + operation type). Returns table classification (configuration vs data), ' +
+        'curated best practices, update-set guidance, and for medium/high-risk operations, ' +
+        'a signed precheck token (~10 minute validity) for write tools. ' +
         `Strict mode is opt-in via SN_MCP_REQUIRE_DOCS_PRECHECK (currently ${cfg.requireDocsPrecheck ? 'enabled' : 'disabled'}).`,
       inputSchema: {
         table: z.string().min(1).describe('Target table name, e.g. "incident"'),
@@ -154,12 +226,16 @@ export function registerDocsTools(server: McpServer, _client: SnClient, cfg: Con
     },
     async (args) => {
       const report = analyzePrecheck(args.table, args.operation);
+      const captureStatus = report.isConfigurationTable
+        ? 'Captured in Update Sets (sys_update_xml)'
+        : 'Runtime Data (NOT captured in update sets)';
       return {
         content: [
           {
             type: 'text',
             text:
-              `Risk level: ${report.riskLevel}. ${report.matches.length} matching best practice(s).` +
+              `Risk level: ${report.riskLevel} (${report.tableKind} table, ${captureStatus}). ` +
+              `${report.matches.length} matching best practice(s).` +
               (report.precheckToken ? ' A precheck token was issued (valid ~10 minutes).' : ''),
           },
         ],

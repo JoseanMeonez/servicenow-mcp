@@ -4,6 +4,7 @@ import type { Config } from '../config.js';
 import type { SnClient } from '../client/snClient.js';
 import { toToolErrorResult } from '../errors.js';
 import { assertWritable, assertPrecheckToken } from '../gate.js';
+import { classifyTable } from '../docs/precheck.js';
 
 const table = z.string().min(1).describe('Table name, e.g. "incident"');
 const sysId = z.string().length(32).describe('sys_id of the record (32 chars)');
@@ -77,7 +78,8 @@ export function registerRecordWriteTools(server: McpServer, client: SnClient, cf
     {
       title: 'Create record',
       description:
-        'Create a record. Refused while the current update set is "Default" (update-set gate).',
+        'Create a record on a ServiceNow table. Refused while the current update set is "Default" ' +
+        'or not in "in progress" state (update-set write gate). Call servicenow_docs_precheck first.',
       inputSchema: {
         table,
         fields: z.record(z.string(), z.unknown()),
@@ -96,15 +98,18 @@ export function registerRecordWriteTools(server: McpServer, client: SnClient, cf
           operation: 'create',
           precheckToken: args.precheckToken,
         });
+        const classification = classifyTable(args.table);
         const record = await client.createRecord(args.table, args.fields);
         return {
           content: [
             {
               type: 'text',
-              text: `Created ${args.table} record${updateSet ? ` under update set "${updateSet.name}"` : ''}:\n${JSON.stringify(record, null, 2)}`,
+              text:
+                `Created ${args.table} record${updateSet ? ` under update set "${updateSet.name}" (${updateSet.state ?? 'in progress'})` : ''}:\n` +
+                `${JSON.stringify(record, null, 2)}`,
             },
           ],
-          structuredContent: { record, updateSet },
+          structuredContent: { record, updateSet, tableClassification: classification },
         };
       } catch (err) {
         return toToolErrorResult(err);
@@ -117,7 +122,8 @@ export function registerRecordWriteTools(server: McpServer, client: SnClient, cf
     {
       title: 'Update record',
       description:
-        'Update fields on a record. Refused while the current update set is "Default" (update-set gate).',
+        'Update fields on a ServiceNow record. Refused while the current update set is "Default" ' +
+        'or not in "in progress" state (update-set write gate). Call servicenow_docs_precheck first.',
       inputSchema: {
         table,
         sysId,
@@ -137,15 +143,18 @@ export function registerRecordWriteTools(server: McpServer, client: SnClient, cf
           operation: 'update',
           precheckToken: args.precheckToken,
         });
+        const classification = classifyTable(args.table);
         const record = await client.updateRecord(args.table, args.sysId, args.fields);
         return {
           content: [
             {
               type: 'text',
-              text: `Updated ${args.table}/${args.sysId}${updateSet ? ` under update set "${updateSet.name}"` : ''}:\n${JSON.stringify(record, null, 2)}`,
+              text:
+                `Updated ${args.table}/${args.sysId}${updateSet ? ` under update set "${updateSet.name}" (${updateSet.state ?? 'in progress'})` : ''}:\n` +
+                `${JSON.stringify(record, null, 2)}`,
             },
           ],
-          structuredContent: { record, updateSet },
+          structuredContent: { record, updateSet, tableClassification: classification },
         };
       } catch (err) {
         return toToolErrorResult(err);
@@ -158,7 +167,8 @@ export function registerRecordWriteTools(server: McpServer, client: SnClient, cf
     {
       title: 'Delete record',
       description:
-        'Delete a record. Requires confirm=true and is refused while the current update set is "Default".',
+        'Delete a ServiceNow record. Requires confirm=true and is refused while the current update set ' +
+        'is "Default" or not in "in progress" state. Call servicenow_docs_precheck first.',
       inputSchema: {
         table,
         sysId,
@@ -178,10 +188,22 @@ export function registerRecordWriteTools(server: McpServer, client: SnClient, cf
           operation: 'delete',
           precheckToken: args.precheckToken,
         });
+        const classification = classifyTable(args.table);
         await client.deleteRecord(args.table, args.sysId);
         return {
-          content: [{ type: 'text', text: `Deleted ${args.table}/${args.sysId}` }],
-          structuredContent: { deleted: true, table: args.table, sysId: args.sysId, updateSet },
+          content: [
+            {
+              type: 'text',
+              text: `Deleted ${args.table}/${args.sysId}${updateSet ? ` under update set "${updateSet.name}"` : ''}`,
+            },
+          ],
+          structuredContent: {
+            deleted: true,
+            table: args.table,
+            sysId: args.sysId,
+            updateSet,
+            tableClassification: classification,
+          },
         };
       } catch (err) {
         return toToolErrorResult(err);

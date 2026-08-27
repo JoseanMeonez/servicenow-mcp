@@ -11,22 +11,23 @@ signed token that write tools can validate in strict mode.
 ### Requirement: Precheck Report Generation
 
 The system MUST expose `servicenow_docs_precheck`, a read-only tool that accepts an
-intended operation description (table name, operation type, and optionally target
-fields) and returns a structured report containing: risk level, applicable best
-practices, official doc citations (when reachable), and suggested next steps.
+intended operation description (table name, operation type) and returns a structured
+report containing: risk level, table classification (`tableKind`: configuration, cmdb, task,
+data, custom), update-set capture behavior (`isConfigurationTable`), update-set guidance,
+applicable best practices, and suggested next steps.
 
-#### Scenario: Precheck on a risky table
+#### Scenario: Precheck on a configuration table
 
 - WHEN an agent calls `servicenow_docs_precheck` for a `create` operation on `sys_dictionary`
 - THEN the report's risk level reflects the elevated risk of a `sys_*` table
-- AND the report includes applicable best practices for record operations and contracts
+- AND `tableKind` is `configuration` with `isConfigurationTable=true`
+- AND the report indicates changes are captured in update sets (`sys_update_xml`)
 
-#### Scenario: Precheck on a low-risk table
+#### Scenario: Precheck on a task-family or data table
 
-- WHEN an agent calls `servicenow_docs_precheck` for a `create` operation on a custom
-  application table not matching risky patterns (`sys_*`, `task`, `cmdb`)
-- THEN the report's risk level reflects lower risk
-- AND the report still includes applicable general best practices
+- WHEN an agent calls `servicenow_docs_precheck` for an operation on `incident` or `sys_user`
+- THEN `isConfigurationTable` is `false`
+- AND the report explicitly alerts the agent that records are runtime data NOT captured in update sets
 
 ### Requirement: Precheck Token Issuance
 

@@ -10,16 +10,21 @@ requiring any server-side session state.
 
 ### Requirement: Docs Search Tool
 
-The system MUST expose `servicenow_docs_search`, a read-only tool that searches the
-`llms.txt` index at the root of the `ServiceNow/ServiceNowDocs` repository and returns
-matching topic entries (title, path, short description).
+The system MUST expose `servicenow_docs_search`, a read-only tool that searches official
+`ServiceNow/ServiceNowDocs` (`llms.txt` index) and ServiceNow Community knowledge, supporting
+acronym expansion and forum deep-links via an optional `source` parameter (`all`, `docs`, `community`).
 
 #### Scenario: Search returns matching topics
 
 - GIVEN the `llms.txt` index is reachable
-- WHEN an agent calls `servicenow_docs_search` with a query term
-- THEN the tool returns a list of matching doc entries with title and path
-- AND the response contains no server-side session identifiers
+- WHEN an agent calls `servicenow_docs_search` with a query term and `source="all"` (default)
+- THEN the tool returns matching doc entries and community knowledge results
+- AND provides direct search links to ServiceNow Community and Developer Portal
+
+#### Scenario: Search with community filter
+
+- WHEN an agent calls `servicenow_docs_search` with `source="community"`
+- THEN the tool returns curated community articles and direct forum search links
 
 #### Scenario: Search finds no matches
 
@@ -51,19 +56,19 @@ configured release branch.
 
 The system MUST expose `servicenow_best_practices`, a read-only tool that returns
 curated, authored-in-repo guidance filtered by area: update-set discipline, record
-operations, contracts/breaking changes, or ServiceNow coding standards.
+operations, contracts/breaking changes, ServiceNow coding standards, or community architecture patterns.
 
 #### Scenario: Query a specific best-practice area
 
-- GIVEN curated content exists for the "update-set discipline" area
-- WHEN an agent calls `servicenow_best_practices` with `area: "update-set-discipline"`
+- GIVEN curated content exists for the "community" area
+- WHEN an agent calls `servicenow_best_practices` with `area: "community"`
 - THEN the tool returns that area's curated guidance content
 - AND the content does not depend on network access
 
 #### Scenario: Query without specifying an area
 
 - WHEN an agent calls `servicenow_best_practices` with no `area` filter
-- THEN the tool returns guidance for all v1 areas
+- THEN the tool returns guidance for all areas (including community)
 
 ### Requirement: Release Branch Configuration
 

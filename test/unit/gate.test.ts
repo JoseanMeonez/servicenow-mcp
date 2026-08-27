@@ -52,7 +52,12 @@ function mockClient(state: MockState) {
 describe('getCurrentUpdateSet', () => {
   it('returns Default when no preference row exists (safe fallback)', async () => {
     const { client } = mockClient({ prefRecords: [] });
-    await expect(getCurrentUpdateSet(client, cfg)).resolves.toEqual({ sysId: '', name: 'Default' });
+    await expect(getCurrentUpdateSet(client, cfg)).resolves.toEqual({
+      sysId: '',
+      name: 'Default',
+      isDefault: true,
+      isWritable: false,
+    });
   });
 
   it('resolves the named update set from the preference', async () => {
@@ -64,6 +69,8 @@ describe('getCurrentUpdateSet', () => {
       sysId: 'us1',
       name: 'Feature X',
       state: 'in progress',
+      isDefault: false,
+      isWritable: true,
     });
   });
 
@@ -95,19 +102,43 @@ describe('assertWritable', () => {
     await expect(assertWritable(client, cfg)).rejects.toThrow(/Default/);
   });
 
-  it('returns the update set info when a named set is active', async () => {
+  it('refuses writes when current update set is complete', async () => {
+    const { client } = mockClient({
+      prefRecords: [{ value: 'us1' }],
+      updateSet: { sys_id: 'us1', name: 'Feature X', state: 'complete' },
+    });
+    await expect(assertWritable(client, cfg)).rejects.toThrow(
+      /Only update sets in "in progress" state/,
+    );
+  });
+
+  it('refuses writes when current update set is ignored', async () => {
+    const { client } = mockClient({
+      prefRecords: [{ value: 'us1' }],
+      updateSet: { sys_id: 'us1', name: 'Feature X', state: 'ignore' },
+    });
+    await expect(assertWritable(client, cfg)).rejects.toThrow(
+      /Only update sets in "in progress" state/,
+    );
+  });
+
+  it('returns the update set info when a named in-progress set is active', async () => {
     const { client } = mockClient({
       prefRecords: [{ value: 'us1' }],
       updateSet: { sys_id: 'us1', name: 'Feature X', state: 'in progress' },
     });
-    await expect(assertWritable(client, cfg)).resolves.toMatchObject({ name: 'Feature X' });
+    await expect(assertWritable(client, cfg)).resolves.toMatchObject({
+      name: 'Feature X',
+      state: 'in progress',
+      isWritable: true,
+    });
   });
 });
 
 describe('setCurrentUpdateSet', () => {
   const updateSet = { sys_id: 'us2', name: 'Feature Y', state: 'in progress' };
 
-  it('updates the existing preference row', async () => {
+  it('updates the existing preference row when target set is in progress', async () => {
     const { client, updateRecord, createRecord } = mockClient({
       prefRecords: [{ sys_id: 'pref1' }],
       updateSet,
@@ -116,6 +147,7 @@ describe('setCurrentUpdateSet', () => {
     expect(updateRecord).toHaveBeenCalledWith('sys_user_preference', 'pref1', { value: 'us2' });
     expect(createRecord).not.toHaveBeenCalled();
     expect(result.name).toBe('Feature Y');
+    expect(result.isWritable).toBe(true);
   });
 
   it('creates the preference row when missing', async () => {
@@ -126,6 +158,24 @@ describe('setCurrentUpdateSet', () => {
       name: 'sys_update_set',
       value: 'us2',
     });
+  });
+
+  it('rejects selecting a complete update set', async () => {
+    const { client } = mockClient({
+      updateSet: { sys_id: 'us2', name: 'Closed Release', state: 'complete' },
+    });
+    await expect(setCurrentUpdateSet(client, cfg, 'us2')).rejects.toThrow(
+      /Only update sets in "in progress" state/,
+    );
+  });
+
+  it('rejects selecting an ignore update set', async () => {
+    const { client } = mockClient({
+      updateSet: { sys_id: 'us2', name: 'Ignored Set', state: 'ignore' },
+    });
+    await expect(setCurrentUpdateSet(client, cfg, 'us2')).rejects.toThrow(
+      /Only update sets in "in progress" state/,
+    );
   });
 });
 

@@ -225,4 +225,46 @@ describe('server over InMemoryTransport', () => {
     expect(allowed.isError).toBeFalsy();
     expect(snClient.createRecord as ReturnType<typeof vi.fn>).toHaveBeenCalled();
   });
+
+  it('searches community knowledge and returns forum deep links', async () => {
+    const client = await connect(baseCfg, mockSnClient({ currentUpdateSet: 'named' }));
+    const result = await client.callTool({
+      name: 'servicenow_docs_search',
+      arguments: { query: 'GlideAjax', source: 'community' },
+    });
+    expect(result.isError).toBeFalsy();
+    const structured = result.structuredContent as {
+      results: { title: string }[];
+      searchLinks: { community: string; developerPortal: string };
+    };
+    expect(structured.results.length).toBeGreaterThan(0);
+    expect(structured.searchLinks.community).toContain('GlideAjax');
+  });
+
+  it('filters best practices by the new "community" area', async () => {
+    const client = await connect(baseCfg, mockSnClient({ currentUpdateSet: 'named' }));
+    const result = await client.callTool({
+      name: 'servicenow_best_practices',
+      arguments: { area: 'community' },
+    });
+    expect(result.isError).toBeFalsy();
+    const structured = result.structuredContent as { entries: { area: string }[] };
+    expect(structured.entries.length).toBeGreaterThan(0);
+    expect(structured.entries.every((e) => e.area === 'community')).toBe(true);
+  });
+
+  it('returns tableClassification in structuredContent for write operations', async () => {
+    const snClient = mockSnClient({ currentUpdateSet: 'named' });
+    const client = await connect({ ...baseCfg, allowWrites: true }, snClient);
+    const result = await client.callTool({
+      name: 'servicenow_create_record',
+      arguments: { table: 'sys_script', fields: { name: 'My BR' } },
+    });
+    expect(result.isError).toBeFalsy();
+    const structured = result.structuredContent as {
+      tableClassification?: { tableKind: string; isConfigurationTable: boolean };
+    };
+    expect(structured.tableClassification?.tableKind).toBe('configuration');
+    expect(structured.tableClassification?.isConfigurationTable).toBe(true);
+  });
 });

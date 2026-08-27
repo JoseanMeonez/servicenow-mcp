@@ -1,4 +1,5 @@
-export type BestPracticeArea = 'update-sets' | 'record-ops' | 'contracts' | 'coding-standards';
+export type BestPracticeArea =
+  'update-sets' | 'record-ops' | 'contracts' | 'coding-standards' | 'community';
 export type BestPracticeOperation = 'create' | 'update' | 'delete';
 
 export interface BestPracticeCitation {

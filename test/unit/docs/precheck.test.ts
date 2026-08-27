@@ -54,11 +54,6 @@ describe('analyzePrecheck', () => {
     expect(high.precheckToken).toBeDefined();
   });
 
-  it('does not issue a token for low risk', () => {
-    const report = analyzePrecheck('my_custom_table', 'create');
-    expect(report.precheckToken).toBeUndefined();
-  });
-
   it('binds the issued token to the table and operation', () => {
     const report = analyzePrecheck('incident', 'update');
     expect(report.precheckToken).toBeDefined();
@@ -68,5 +63,23 @@ describe('analyzePrecheck', () => {
       expect(result.payload.table).toBe('incident');
       expect(result.payload.operation).toBe('update');
     }
+  });
+
+  it('classifies configuration tables and indicates update-set capture', () => {
+    const report = analyzePrecheck('sys_script', 'create');
+    expect(report.tableKind).toBe('configuration');
+    expect(report.isConfigurationTable).toBe(true);
+    expect(report.updateSetGuidance).toContain('platform configuration table');
+  });
+
+  it('classifies task-family and data tables as not captured in update sets', () => {
+    const incidentReport = analyzePrecheck('incident', 'create');
+    expect(incidentReport.tableKind).toBe('task');
+    expect(incidentReport.isConfigurationTable).toBe(false);
+    expect(incidentReport.updateSetGuidance).toContain('NOT captured in update sets');
+
+    const userReport = analyzePrecheck('sys_user', 'update');
+    expect(userReport.tableKind).toBe('data');
+    expect(userReport.isConfigurationTable).toBe(false);
   });
 });

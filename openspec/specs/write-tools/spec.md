@@ -79,3 +79,29 @@ write logic exactly as in advisory mode.
 - WHEN an agent calls `servicenow_update_record` on table `incident` with that token
 - THEN the precheck-token gate passes
 - AND the existing `assertWritable` gate and write logic run unchanged
+
+### Requirement: Active Update Set Lifecycle Gating
+
+When write operations are performed, `assertWritable` MUST verify that the active update
+set is not "Default" AND is in `"in progress"` state. Any write while pointing to "Default",
+"complete", or "ignore" MUST be rejected with a 409 error. Similarly, `servicenow_set_current_update_set`
+MUST refuse switching to an update set that is not in "in progress" state.
+
+#### Scenario: Write rejected under completed update set
+
+- GIVEN `SN_MCP_ALLOW_WRITES=true` and `SN_MCP_REQUIRE_UPDATE_SET=true`
+- AND the active update set has `state="complete"`
+- WHEN an agent calls `servicenow_create_record`
+- THEN the write is refused with a clear error requiring an in-progress update set
+
+### Requirement: Table Classification & Capture Guidance Feedback
+
+Every write tool result (`servicenow_create_record`, `servicenow_update_record`, `servicenow_delete_record`)
+MUST include `tableClassification` in `structuredContent` and descriptive text indicating whether
+the target table is a configuration table captured in `sys_update_xml` or an application runtime
+data table not captured in update sets.
+
+#### Scenario: Feedback on configuration vs data writes
+
+- WHEN a write tool creates or updates a record
+- THEN the response specifies the active update set and table classification details

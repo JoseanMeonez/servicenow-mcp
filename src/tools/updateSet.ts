@@ -10,18 +10,22 @@ export function registerUpdateSetReadTools(server: McpServer, client: SnClient, 
     'servicenow_get_current_update_set',
     {
       title: 'Get current update set',
-      description: "Show the authenticated user's current update set on the instance.",
+      description:
+        "Show the authenticated user's current update set, its state, and whether writes are permitted.",
       inputSchema: {},
       annotations: { readOnlyHint: true },
     },
     async () => {
       try {
         const updateSet = await getCurrentUpdateSet(client, cfg);
+        const writableStatus = updateSet.isWritable ? 'writable' : 'writes blocked';
         return {
           content: [
             {
               type: 'text',
-              text: `Current update set: "${updateSet.name}"${updateSet.state ? ` (state: ${updateSet.state})` : ''}${updateSet.sysId ? ` [${updateSet.sysId}]` : ''}`,
+              text:
+                `Current update set: "${updateSet.name}" (state: ${updateSet.state ?? 'unknown'}, ${writableStatus})` +
+                (updateSet.sysId ? ` [${updateSet.sysId}]` : ''),
             },
           ],
           structuredContent: { updateSet },
@@ -43,10 +47,10 @@ export function registerUpdateSetWriteTools(
     {
       title: 'Set current update set',
       description:
-        "Switch the authenticated user's current update set. This is how you move off " +
-        '"Default" so the write gate allows changes.',
+        "Switch the authenticated user's current update set. Only update sets in 'in progress' state " +
+        "can be selected. This is required to move off 'Default' so the write gate allows changes.",
       inputSchema: {
-        sysId: z.string().length(32).describe('sys_id of the target update set'),
+        sysId: z.string().length(32).describe('sys_id of the target in-progress update set'),
         precheckToken: z
           .string()
           .optional()
@@ -75,7 +79,7 @@ export function registerUpdateSetWriteTools(
           content: [
             {
               type: 'text',
-              text: `Current update set is now "${updateSet.name}"${updateSet.state ? ` (state: ${updateSet.state})` : ''}`,
+              text: `Current update set is now "${updateSet.name}" (state: ${updateSet.state ?? 'in progress'})`,
             },
           ],
           structuredContent: { updateSet },
