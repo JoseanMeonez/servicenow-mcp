@@ -2,12 +2,18 @@ import { describe, it, expect } from 'vitest';
 import { BEST_PRACTICES } from '../../../src/docs/bestPractices/index.js';
 import type { BestPracticeArea } from '../../../src/docs/bestPractices/types.js';
 
-const AREAS: BestPracticeArea[] = ['update-sets', 'record-ops', 'contracts', 'coding-standards'];
+const AREAS: BestPracticeArea[] = [
+  'update-sets',
+  'record-ops',
+  'contracts',
+  'coding-standards',
+  'community',
+];
 const RISK_LEVELS = new Set(['low', 'medium', 'high']);
 
 describe('BEST_PRACTICES', () => {
-  it('flattens all four area modules', () => {
-    expect(BEST_PRACTICES.length).toBeGreaterThanOrEqual(4);
+  it('flattens all five area modules', () => {
+    expect(BEST_PRACTICES.length).toBeGreaterThanOrEqual(5);
   });
 
   it('has at least one entry per area', () => {

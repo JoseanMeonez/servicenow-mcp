@@ -8,6 +8,8 @@ export interface UpdateSetInfo {
   sysId: string;
   name: string;
   state?: string;
+  isDefault?: boolean;
+  isWritable?: boolean;
 }
 
 /**
@@ -36,14 +38,30 @@ export async function getCurrentUpdateSet(client: SnClient, cfg: Config): Promis
     limit: 1,
   });
   const setId = prefs.records[0]?.value;
-  if (!setId) return { sysId: '', name: 'Default' };
+  if (!setId) {
+    return {
+      sysId: '',
+      name: 'Default',
+      isDefault: true,
+      isWritable: false,
+    };
+  }
 
   const set = await client.getRecord<{ sys_id: string; name: string; state: string }>(
     'sys_update_set',
     setId,
     ['sys_id', 'name', 'state'],
   );
-  return { sysId: set.sys_id, name: set.name, state: set.state };
+  const isDefault = set.name.toLowerCase() === 'default';
+  const normState = (set.state ?? '').toLowerCase().trim();
+  const isWritable = !isDefault && (normState === 'in progress' || normState === 'in_progress');
+  return {
+    sysId: set.sys_id,
+    name: set.name,
+    state: set.state,
+    isDefault,
+    isWritable,
+  };
 }
 
 /**
@@ -63,7 +81,7 @@ export async function assertWritable(
   if (!cfg.requireUpdateSet) return undefined;
 
   const current = await getCurrentUpdateSet(client, cfg);
-  if (current.name === 'Default') {
+  if (current.isDefault || current.name.toLowerCase() === 'default') {
     throw new SnApiError({
       status: 409,
       message:
@@ -71,6 +89,18 @@ export async function assertWritable(
         '(servicenow_set_current_update_set) or set SN_MCP_REQUIRE_UPDATE_SET=false.',
     });
   }
+
+  const normState = (current.state ?? '').toLowerCase().trim();
+  if (normState && normState !== 'in progress' && normState !== 'in_progress') {
+    throw new SnApiError({
+      status: 409,
+      message:
+        `Refusing write: current update set "${current.name}" is in state "${current.state}". ` +
+        'Only update sets in "in progress" state can capture changes. Select an active ' +
+        'update set (servicenow_set_current_update_set).',
+    });
+  }
+
   return current;
 }
 
@@ -144,6 +174,16 @@ export async function setCurrentUpdateSet(
     ['sys_id', 'name', 'state'],
   );
 
+  const normState = (set.state ?? '').toLowerCase().trim();
+  if (normState && normState !== 'in progress' && normState !== 'in_progress') {
+    throw new SnApiError({
+      status: 409,
+      message:
+        `Cannot select update set "${set.name}": it is in state "${set.state}". ` +
+        'Only update sets in "in progress" state can be set as current.',
+    });
+  }
+
   const users = await client.queryTable<{ sys_id: string }>('sys_user', {
     query: `user_name=${cfg.username}`,
     fields: ['sys_id'],
@@ -173,5 +213,14 @@ export async function setCurrentUpdateSet(
       value: set.sys_id,
     });
   }
-  return { sysId: set.sys_id, name: set.name, state: set.state };
+
+  const isDefault = set.name.toLowerCase() === 'default';
+  const isWritable = !isDefault && (normState === 'in progress' || normState === 'in_progress');
+  return {
+    sysId: set.sys_id,
+    name: set.name,
+    state: set.state,
+    isDefault,
+    isWritable,
+  };
 }

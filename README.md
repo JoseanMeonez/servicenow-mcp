@@ -413,34 +413,36 @@ on-disk, and per-instance — never implicit in-process memory.
 
 Read tools (always registered):
 
-| Tool                                | Description                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------ |
-| `servicenow_query_records`          | Query a table with an encoded query; paginated (`hasMore`/`nextOffset`)                          |
-| `servicenow_get_record`             | Fetch one record by sys_id                                                                       |
-| `servicenow_get_aggregate`          | Stats API: count/avg/sum/min/max, optionally grouped                                             |
-| `servicenow_get_table_schema`       | Field list from `sys_dictionary`, including inherited fields                                     |
-| `servicenow_get_current_update_set` | Show your current update set                                                                     |
-| `servicenow_docs_search`            | Search the `llms.txt` topic index of `ServiceNow/ServiceNowDocs`                                 |
-| `servicenow_docs_get`               | Fetch the full markdown of a specific doc path                                                   |
-| `servicenow_best_practices`         | Curated, in-repo guidance (update-sets, record-ops, contracts, coding standards); no network I/O |
-| `servicenow_docs_precheck`          | Risk-analyze an intended write; issues a signed token for medium/high-risk or delete operations  |
+| Tool                                | Description                                                                                                        |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `servicenow_query_records`          | Query a table with an encoded query; paginated (`hasMore`/`nextOffset`)                                            |
+| `servicenow_get_record`             | Fetch one record by sys_id                                                                                         |
+| `servicenow_get_aggregate`          | Stats API: count/avg/sum/min/max, optionally grouped                                                               |
+| `servicenow_get_table_schema`       | Field list from `sys_dictionary`, including inherited fields                                                       |
+| `servicenow_get_current_update_set` | Show your current update set, state, and write permission status                                                   |
+| `servicenow_docs_search`            | Search official ServiceNow docs (`llms.txt`) and ServiceNow Community knowledge with forum deep links and acronyms |
+| `servicenow_docs_get`               | Fetch the full markdown of a specific doc path                                                                     |
+| `servicenow_best_practices`         | Curated, in-repo guidance (update-sets, record-ops, contracts, coding standards, community); no network I/O        |
+| `servicenow_docs_precheck`          | Risk-analyze an intended write & table classification (configuration vs data); issues a signed precheck token      |
 
 Write tools (only when `SN_MCP_ALLOW_WRITES=true`):
 
-| Tool                                | Description                                                 |
-| ----------------------------------- | ----------------------------------------------------------- |
-| `servicenow_create_record`          | Create a record (gated)                                     |
-| `servicenow_update_record`          | Update a record (gated)                                     |
-| `servicenow_delete_record`          | Delete a record (gated, requires `confirm: true`)           |
-| `servicenow_set_current_update_set` | Switch your current update set (how you move off "Default") |
+| Tool                                | Description                                                                         |
+| ----------------------------------- | ----------------------------------------------------------------------------------- |
+| `servicenow_create_record`          | Create a record (gated by in-progress update set)                                   |
+| `servicenow_update_record`          | Update a record (gated by in-progress update set)                                   |
+| `servicenow_delete_record`          | Delete a record (gated, requires `confirm: true`)                                   |
+| `servicenow_set_current_update_set` | Switch your current update set to an active "in progress" set (moves off "Default") |
 
 ### The write gate
 
 Every write first resolves your current update set on the instance
-(`sys_user_preference` → `sys_update_set`). If it is "Default", the write is refused with a
-clear error telling you to switch sets first. This keeps AI-driven changes tracked in a real
-update set, the same discipline you'd apply by hand. Disable with
-`SN_MCP_REQUIRE_UPDATE_SET=false` (e.g. for non-development instances).
+(`sys_user_preference` → `sys_update_set`). If it is "Default" or its state is not
+"in progress" (e.g. "complete" or "ignore"), the write is refused with a
+clear error telling you to switch to an active, named update set first. This ensures
+AI agents never perform untracked modifications outside active update sets or pollute
+closed release packages. Disable with `SN_MCP_REQUIRE_UPDATE_SET=false` (e.g. for
+non-development instances).
 
 ### Docs-guided writes and the precheck gate
 
