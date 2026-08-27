@@ -1,8 +1,8 @@
 import type { Config } from '../config.js';
 import { SnApiError } from '../errors.js';
-import { authFor, type AuthStrategy } from './auth.js';
+import { authFor, type AuthStrategy, type FetchFn } from './auth.js';
 
-export type FetchFn = typeof globalThis.fetch;
+export type { FetchFn };
 
 export interface SnRequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -84,9 +84,10 @@ export class SnClient {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
 
-    // Resolved once per request, outside the try: a broken session file is a
-    // configuration error, not a network error, and must not be retried.
-    const authHeaders = this.auth(this.cfg);
+    // Resolved once per request, outside the try: a broken session file or a
+    // rejected OAuth grant is a configuration error, not a network error, and
+    // must not be retried.
+    const authHeaders = await this.auth(this.cfg, this.fetchFn);
 
     for (let attempt = 1; ; attempt++) {
       let res: Response;
@@ -168,10 +169,26 @@ export class SnClient {
         `recapture it into "${this.cfg.sessionFile}"`
       );
     }
+    if (this.cfg.authMode === 'oauth') {
+      return (
+        `Non-JSON response (status ${status}); the access token was most likely rejected and ` +
+        'the instance redirected to its login page'
+      );
+    }
     return `Non-JSON response (status ${status}); possible SSO/MFA redirect instead of Basic Auth`;
   }
 
   private unauthorizedHint(): string {
+    if (this.cfg.authMode === 'oauth') {
+      return this.cfg.oauthTokenFile
+        ? `OAuth: the token in "${this.cfg.oauthTokenFile}" is expired, revoked, or was issued ` +
+            'for a different instance. Rewrite the file — it is re-read on every request (see ' +
+            'README, "OAuth mode").'
+        : 'OAuth: the token was rejected. Verify the Application Registry entry behind ' +
+            'SN_OAUTH_CLIENT_ID, and that the user has the roles for this table. Note that the ' +
+            'password grant does not work for SSO-only users — supply a token through ' +
+            'SN_OAUTH_TOKEN_FILE instead (see README, "OAuth mode").';
+    }
     if (this.cfg.authMode === 'session') {
       return (
         'Session auth: the SSO session has expired, or "cookie" and "userToken" (g_ck) are ' +

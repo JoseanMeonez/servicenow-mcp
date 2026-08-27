@@ -99,7 +99,7 @@ unless stated otherwise.
 - [x] 8.2 Call `assertPrecheckToken(cfg, { table, operation, precheckToken })`
       immediately after `assertWritable(...)` in each of the four write handlers, with
       `operation` derived from which handler is running (`'create' | 'update' |
-    'delete'`) — never user-supplied. - Satisfies: write-tools "Optional Precheck Token Parameter", "Advisory Mode
+  'delete'`) — never user-supplied. - Satisfies: write-tools "Optional Precheck Token Parameter", "Advisory Mode
       Preserves Existing Behavior", "Strict Mode Token Gating", "Strict Mode Valid
       Token Passthrough". - Commit: `feat(records,updateSet): wire precheckToken through write handlers`
 
@@ -127,7 +127,7 @@ unless stated otherwise.
       integration tests green, including new `docs/*` unit suites and updated
       integration suite.
 - [x] 10.4 Run lint/typecheck (per `AGENTS.md`/`package.json` scripts, e.g. `npm run
-    lint` and `npm run build` or `tsc --noEmit`) — zero errors.
+  lint` and `npm run build` or `tsc --noEmit`) — zero errors.
 - [x] 10.5 Manual/live smoke check: with network access, call `servicenow_docs_search`
       and `servicenow_docs_get` against the real `australia` branch of
       `ServiceNow/ServiceNowDocs` to confirm the live-fetch path (not just the injected

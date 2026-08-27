@@ -11,8 +11,9 @@ GitHub Copilot in VS Code, and any other MCP client (stdio transport).
 ## Requirements
 
 - Node.js >= 20.6
-- A ServiceNow instance reachable with Basic Auth (username/password), **or** an instance you
-  can log into through SSO in a browser — see [SSO session mode](#sso-session-mode)
+- A ServiceNow instance reachable with Basic Auth (username/password), an OAuth client or
+  token — see [OAuth mode](#oauth-mode) — **or** an instance you can log into through SSO in a
+  browser, see [SSO session mode](#sso-session-mode)
 
 ## Install
 
@@ -28,21 +29,24 @@ npm run build
 All configuration is via environment variables (a `.env` file in the repo root is also loaded
 when present — see `.env.example`):
 
-| Variable                       | Default                   | Description                                                                                                              |
-| ------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `SN_BASE_URL`                  | — (required)              | Instance URL, e.g. `https://dev12345.service-now.com`                                                                    |
-| `SN_AUTH_MODE`                 | `basic`                   | `basic` (username/password) or `session` ([SSO session mode](#sso-session-mode))                                         |
-| `SN_USERNAME`                  | — (required)              | Your ServiceNow user name. Required in both modes: the write gate uses it to resolve whose update set is current         |
-| `SN_PASSWORD`                  | — (required in `basic`)   | Basic Auth password. Unused in `session` mode                                                                            |
-| `SN_SESSION_FILE`              | — (required in `session`) | Path to the JSON file holding the captured session                                                                       |
-| `SN_MCP_ALLOW_WRITES`          | `false`                   | Register write tools (create/update/delete/set update set)                                                               |
-| `SN_MCP_REQUIRE_UPDATE_SET`    | `true`                    | Refuse writes while the current update set is "Default"                                                                  |
-| `SN_MCP_DEFAULT_LIMIT`         | `50`                      | Default query page size                                                                                                  |
-| `SN_MCP_MAX_LIMIT`             | `500`                     | Hard ceiling on any requested limit                                                                                      |
-| `SN_MCP_REQUEST_TIMEOUT_MS`    | `30000`                   | Per-request timeout                                                                                                      |
-| `SN_MCP_RETRY_MAX_ATTEMPTS`    | `3`                       | Attempts for 429/5xx responses (honors `Retry-After`)                                                                    |
-| `SN_MCP_REQUIRE_DOCS_PRECHECK` | `false`                   | Strict mode: require a valid `servicenow_docs_precheck` token before medium/high-risk or delete writes                   |
-| `SN_MCP_DOCS_RELEASE`          | `australia`               | ServiceNow release branch used by the docs tools (see [branches](https://github.com/ServiceNow/ServiceNowDocs/branches)) |
+| Variable                       | Default                       | Description                                                                                                              |
+| ------------------------------ | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `SN_BASE_URL`                  | — (required)                  | Instance URL, e.g. `https://dev12345.service-now.com`                                                                    |
+| `SN_AUTH_MODE`                 | `basic`                       | `basic` (username/password), `oauth` ([OAuth mode](#oauth-mode)) or `session` ([SSO session mode](#sso-session-mode))    |
+| `SN_USERNAME`                  | — (required)                  | Your ServiceNow user name. Required in every mode: the write gate uses it to resolve whose update set is current         |
+| `SN_PASSWORD`                  | — (required in `basic`)       | Basic Auth password; also the OAuth password grant. Unused in `session` mode                                             |
+| `SN_SESSION_FILE`              | — (required in `session`)     | Path to the JSON file holding the captured session                                                                       |
+| `SN_OAUTH_CLIENT_ID`           | — (see [OAuth](#oauth-mode))  | Client ID from _System OAuth → Application Registry_                                                                     |
+| `SN_OAUTH_CLIENT_SECRET`       | — (with `SN_OAUTH_CLIENT_ID`) | Client secret from the same registry entry                                                                               |
+| `SN_OAUTH_TOKEN_FILE`          | — (see [OAuth](#oauth-mode))  | Path to a JSON file holding a token obtained elsewhere (typically through SSO)                                           |
+| `SN_MCP_ALLOW_WRITES`          | `false`                       | Register write tools (create/update/delete/set update set)                                                               |
+| `SN_MCP_REQUIRE_UPDATE_SET`    | `true`                        | Refuse writes while the current update set is "Default"                                                                  |
+| `SN_MCP_DEFAULT_LIMIT`         | `50`                          | Default query page size                                                                                                  |
+| `SN_MCP_MAX_LIMIT`             | `500`                         | Hard ceiling on any requested limit                                                                                      |
+| `SN_MCP_REQUEST_TIMEOUT_MS`    | `30000`                       | Per-request timeout                                                                                                      |
+| `SN_MCP_RETRY_MAX_ATTEMPTS`    | `3`                           | Attempts for 429/5xx responses (honors `Retry-After`)                                                                    |
+| `SN_MCP_REQUIRE_DOCS_PRECHECK` | `false`                       | Strict mode: require a valid `servicenow_docs_precheck` token before medium/high-risk or delete writes                   |
+| `SN_MCP_DOCS_RELEASE`          | `australia`                   | ServiceNow release branch used by the docs tools (see [branches](https://github.com/ServiceNow/ServiceNowDocs/branches)) |
 
 Changing `SN_MCP_ALLOW_WRITES` requires restarting the MCP server process — tools are
 registered at startup, not per call.
@@ -63,17 +67,88 @@ Symptom when this is missing: every request fails with
 `401 "User is not authenticated"` even though the credentials are correct. The server's error
 output includes this hint automatically on 401 responses.
 
+## OAuth mode
+
+`SN_AUTH_MODE=oauth` sends `Authorization: Bearer <token>`. The token comes from either of
+two independent sources — use one, or both together:
+
+| Source                                                                    | Configure                                                         | Use it when                                                                       |
+| ------------------------------------------------------------------------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| **Application Registry client** — the server obtains and renews the token | `SN_OAUTH_CLIENT_ID` + `SN_OAUTH_CLIENT_SECRET` (+ `SN_PASSWORD`) | You can create a registry entry and the user has a local password                 |
+| **Token file** — a token obtained elsewhere                               | `SN_OAUTH_TOKEN_FILE`                                             | The user signs in through SSO, so no grant this server can run will issue a token |
+| **Both**                                                                  | all of the above                                                  | The token file carries a `refresh_token`: the server renews it automatically      |
+
+### Application Registry setup
+
+1. In the instance: _All → System OAuth → Application Registry_ → **New** → _Create an OAuth
+   API endpoint for external clients_.
+2. Name it, save, and copy the generated **Client ID** and **Client Secret**.
+3. Optionally adjust _Access Token Lifespan_ (default 1800s) and _Refresh Token Lifespan_.
+
+```bash
+SN_AUTH_MODE=oauth
+SN_USERNAME=api.integration
+SN_PASSWORD="local-password"
+SN_OAUTH_CLIENT_ID=8e1f...c02
+SN_OAUTH_CLIENT_SECRET="s3cr3t"
+```
+
+The server runs the **password grant** against `/oauth_token.do` on first use and keeps the
+access token in memory until shortly before it expires.
+
+> The password grant needs a **local ServiceNow password**. It does not work for SSO-only
+> users — for those, use the token file below.
+
+### Token file: a token obtained elsewhere
+
+When the token is issued through SSO (or by any script, CI job, or credential helper you
+already run), point the server at a JSON file and let it read from there:
+
+```bash
+SN_AUTH_MODE=oauth
+SN_USERNAME=jose.meonez
+SN_OAUTH_TOKEN_FILE=.oauth-token.json
+```
+
+```json
+{
+  "access_token": "kJ8s...",
+  "refresh_token": "9dQ2...",
+  "expires_at": "2026-08-07T15:30:00Z"
+}
+```
+
+- At least one of `access_token` / `refresh_token` is required. `expires_at` is optional and
+  must be ISO 8601.
+- **The file is re-read on every request** — replace the token and keep working, no restart.
+- With `access_token` and no `expires_at`, the token is used until the instance rejects it.
+- When the access token is expired (or absent) and a `refresh_token` is present, the server
+  runs the **refresh grant** — this needs `SN_OAUTH_CLIENT_ID`/`SN_OAUTH_CLIENT_SECRET` too.
+  Without them the error names the file to rewrite.
+- The server never writes to this file. Renewed tokens stay in memory only.
+
+Keep it out of git: `.gitignore` already excludes `.oauth-token.json`.
+
+### What to expect
+
+- 401s name the source in play: the token file path when one is configured, the Application
+  Registry client otherwise.
+- An HTML response instead of JSON means the token was rejected and the instance bounced to
+  its login page.
+- The user still needs the roles for the tables you touch. OAuth authenticates; it does not
+  grant access.
+
 ## SSO session mode
 
 For instances that block Basic Auth on the REST API and where you cannot create an OAuth
 client, `SN_AUTH_MODE=session` reuses the web session your browser already established
 through SSO. Requests then run as **you**: your identity, your roles, your ACLs.
 
-> Why not OAuth? Every inbound OAuth 2.0 flow in ServiceNow — authorization code, client
-> credentials, JWT bearer — authenticates against `/oauth_token.do`, which requires a
-> `client_id` created under _System OAuth → Application Registry_. There is no public client
-> and no bypass. Without a registry entry, reusing the SSO session is the only way to call the
-> API as a real SSO user.
+> Why not OAuth? Every inbound OAuth 2.0 flow in ServiceNow authenticates against
+> `/oauth_token.do`, which requires a `client_id` created under _System OAuth → Application
+> Registry_. There is no public client and no bypass. **If you have a registry entry, or a
+> token issued elsewhere, use [OAuth mode](#oauth-mode) instead** — session mode is for when
+> you have neither.
 
 ### Capturing the session
 
@@ -318,11 +393,17 @@ Keep profile files (e.g. `instances/*.env`) out of git — the `.gitignore` alre
 
 ### Statelessness guarantees
 
-- No record, schema, or token caching — every tool call hits the instance fresh.
+- No record or schema caching — every tool call hits the instance fresh.
 - Auth headers are computed per request; response cookies are ignored (no cookie jar), so no
   ServiceNow session is retained between calls. In `session` mode the credentials come from
-  `SN_SESSION_FILE`, re-read on every request — explicit, on-disk, per-instance, opt-in, and
-  never held in memory across calls.
+  `SN_SESSION_FILE`, and in `oauth` mode a token file comes from `SN_OAUTH_TOKEN_FILE` — both
+  re-read on every request, explicit, on-disk, per-instance, opt-in, and never held in memory
+  across calls.
+- **One exception:** in `oauth` mode, an access token that _this process obtained_ from
+  `/oauth_token.do` is kept in memory until 60s before it expires. An OAuth access token is
+  session state by definition, and the alternative — a token round trip before every API call
+  — doubles every tool's latency and floods `oauth_credential` on the instance. Tokens you
+  supply through the token file are never cached.
 - The write gate re-reads your current update set from the instance on every write.
 
 If a metadata cache (e.g. table schemas) ever becomes worth it, it should be explicit,
@@ -394,9 +475,9 @@ npm run ci           # lint + build + test
 
 ## Known limitations
 
-- **No OAuth.** Basic Auth and [SSO session mode](#sso-session-mode) only. OAuth would require
-  an Application Registry entry on the instance; `src/client/auth.ts` is the single seam to
-  extend if you have one.
+- **OAuth covers the password and refresh grants only.** Authorization code and JWT bearer are
+  not implemented: both need a redirect or an assertion this server has no way to produce.
+  Obtain the token out of band and hand it over via `SN_OAUTH_TOKEN_FILE`.
 - **SSO sessions expire and are captured by hand.** Roughly every 30 idle minutes, with no way
   to refresh them outside a browser.
 - **Schema from `sys_dictionary`.** Portable to every instance (including PDIs), but virtual/

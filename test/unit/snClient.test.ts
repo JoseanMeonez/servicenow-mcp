@@ -9,6 +9,9 @@ const cfg: Config = {
   username: 'admin',
   password: 'secret',
   sessionFile: '',
+  oauthClientId: '',
+  oauthClientSecret: '',
+  oauthTokenFile: '',
   allowWrites: false,
   requireUpdateSet: true,
   defaultLimit: 50,
@@ -33,7 +36,17 @@ function clientWith(fetchFn: FetchFn, overrides: Partial<Config> = {}): SnClient
 function sessionClient(fetchFn: FetchFn): SnClient {
   return new SnClient(
     { ...cfg, authMode: 'session', sessionFile: '/tmp/session.json' },
-    () => ({ Cookie: 'JSESSIONID=ABC', 'X-UserToken': 'ck-123' }),
+    async () => ({ Cookie: 'JSESSIONID=ABC', 'X-UserToken': 'ck-123' }),
+    fetchFn,
+  );
+}
+
+// OAuth mode with the token resolution stubbed out — oauthAuth is covered in
+// auth.test.ts; here only the client's OAuth-aware error hints matter.
+function oauthClient(fetchFn: FetchFn, overrides: Partial<Config> = {}): SnClient {
+  return new SnClient(
+    { ...cfg, authMode: 'oauth', oauthClientId: 'client-abc', ...overrides },
+    async () => ({ Authorization: 'Bearer token-123' }),
     fetchFn,
   );
 }
@@ -178,11 +191,40 @@ describe('SnClient error normalization', () => {
     );
   });
 
+  it('points 401s at the Application Registry client in oauth mode', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({ error: { message: 'User Not Authenticated' } }, 401),
+    );
+    await expect(oauthClient(fetchFn).queryTable('incident')).rejects.toMatchObject({
+      status: 401,
+      detail: expect.stringContaining('SN_OAUTH_CLIENT_ID'),
+    });
+  });
+
+  it('points 401s at the token file when the token came from elsewhere', async () => {
+    const fetchFn = vi.fn(async () =>
+      jsonResponse({ error: { message: 'User Not Authenticated' } }, 401),
+    );
+    await expect(
+      oauthClient(fetchFn, { oauthTokenFile: '/tmp/token.json' }).queryTable('incident'),
+    ).rejects.toMatchObject({
+      status: 401,
+      detail: expect.stringContaining('/tmp/token.json'),
+    });
+  });
+
+  it('reads a non-JSON body as a rejected token in oauth mode', async () => {
+    const fetchFn = vi.fn(async () => new Response('<html>login</html>', { status: 200 }));
+    await expect(oauthClient(fetchFn).queryTable('incident')).rejects.toThrow(
+      /access token was most likely rejected/,
+    );
+  });
+
   it('surfaces an auth-strategy failure as-is, without retrying', async () => {
     const fetchFn = vi.fn(async () => jsonResponse({ result: [] }));
     const client = new SnClient(
       cfg,
-      () => {
+      async () => {
         throw new SnApiError({ status: 0, message: 'The session file "x" is not valid JSON' });
       },
       fetchFn,
