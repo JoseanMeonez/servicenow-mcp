@@ -1,7 +1,21 @@
+/**
+ * `basic` sends username/password. `session` reuses a ServiceNow web session
+ * established through SSO — for instances where Basic Auth is blocked and no
+ * OAuth Application Registry entry can be created. `oauth` sends a Bearer
+ * token, sourced from an Application Registry client, from a token file
+ * produced elsewhere (typically through SSO), or from both.
+ */
+export type AuthMode = 'basic' | 'session' | 'oauth';
+
 export interface Config {
   baseUrl: string;
+  authMode: AuthMode;
   username: string;
   password: string;
+  sessionFile: string;
+  oauthClientId: string;
+  oauthClientSecret: string;
+  oauthTokenFile: string;
   allowWrites: boolean;
   requireUpdateSet: boolean;
   defaultLimit: number;
@@ -30,6 +44,13 @@ function parseBool(
   if (raw === 'false' || raw === '0') return false;
   problems.push(`${name} must be "true" or "false", got "${raw}"`);
   return fallback;
+}
+
+function parseAuthMode(raw: string | undefined, problems: string[]): AuthMode {
+  if (raw === undefined || raw === '') return 'basic';
+  if (raw === 'basic' || raw === 'session' || raw === 'oauth') return raw;
+  problems.push(`SN_AUTH_MODE must be "basic", "session" or "oauth", got "${raw}"`);
+  return 'basic';
 }
 
 function parsePositiveInt(
@@ -66,10 +87,56 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     }
   }
 
+  const authMode = parseAuthMode(env.SN_AUTH_MODE, problems);
+
+  // Required in both modes: it is how the write gate resolves whose current
+  // update set to read, not only a Basic Auth credential.
   const username = env.SN_USERNAME ?? '';
   if (!username) problems.push('SN_USERNAME is required');
+
   const password = env.SN_PASSWORD ?? '';
-  if (!password) problems.push('SN_PASSWORD is required');
+  if (authMode === 'basic' && !password) {
+    problems.push('SN_PASSWORD is required when SN_AUTH_MODE=basic');
+  }
+
+  const sessionFile = env.SN_SESSION_FILE ?? '';
+  if (authMode === 'session' && !sessionFile) {
+    problems.push('SN_SESSION_FILE is required when SN_AUTH_MODE=session');
+  }
+
+  // Two independent credential sources, usable alone or together: the
+  // Application Registry client (this process obtains and renews the token)
+  // and a token file written by whatever already holds one — the only path
+  // that works for SSO-only users, whom the password grant cannot serve.
+  const oauthClientId = (env.SN_OAUTH_CLIENT_ID ?? '').trim();
+  const oauthClientSecret = (env.SN_OAUTH_CLIENT_SECRET ?? '').trim();
+  const oauthTokenFile = (env.SN_OAUTH_TOKEN_FILE ?? '').trim();
+
+  if (authMode === 'oauth') {
+    if (oauthClientId && !oauthClientSecret) {
+      problems.push('SN_OAUTH_CLIENT_SECRET is required when SN_OAUTH_CLIENT_ID is set');
+    }
+    if (oauthClientSecret && !oauthClientId) {
+      problems.push('SN_OAUTH_CLIENT_ID is required when SN_OAUTH_CLIENT_SECRET is set');
+    }
+
+    const hasClientCredentials = Boolean(oauthClientId && oauthClientSecret);
+    // Only when nothing at all was configured: a half-configured client already
+    // got a precise message above, and repeating the menu would bury it.
+    if (!oauthClientId && !oauthClientSecret && !oauthTokenFile) {
+      problems.push(
+        'SN_AUTH_MODE=oauth needs SN_OAUTH_CLIENT_ID + SN_OAUTH_CLIENT_SECRET (from the ' +
+          'instance Application Registry), SN_OAUTH_TOKEN_FILE (a token obtained elsewhere, ' +
+          'e.g. through SSO), or both',
+      );
+    }
+    if (hasClientCredentials && !oauthTokenFile && !password) {
+      problems.push(
+        'SN_PASSWORD is required when SN_AUTH_MODE=oauth uses the password grant. Set ' +
+          'SN_OAUTH_TOKEN_FILE instead when the user authenticates through SSO',
+      );
+    }
+  }
 
   const allowWrites = parseBool(env.SN_MCP_ALLOW_WRITES, false, 'SN_MCP_ALLOW_WRITES', problems);
   const requireUpdateSet = parseBool(
@@ -113,8 +180,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
 
   return {
     baseUrl,
+    authMode,
     username,
     password,
+    sessionFile,
+    oauthClientId,
+    oauthClientSecret,
+    oauthTokenFile,
     allowWrites,
     requireUpdateSet,
     defaultLimit,

@@ -1,6 +1,11 @@
 node_modules/
 dist/
 .env
+.session.json
+*.session.json
+.oauth-token.json
+*.oauth-token.json
+.mcp.json
 *.local.*
 coverage/
 instances/
